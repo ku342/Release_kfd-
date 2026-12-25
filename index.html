@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#09040d">
+<meta property="og:type" content="website">
+<meta property="og:title" content="🤍">
+<meta property="og:description" content=" ">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="🤍">
+<meta name="twitter:description" content=" ">
+<title> 🤍 </title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  body { min-height: 100vh; min-height: 100dvh; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .signature {
+    position: fixed; z-index: 3; left: 50%; bottom: max(22px, env(safe-area-inset-bottom));
+    transform: translateX(-50%); appearance: none; border: 1px solid rgba(229,195,255,.36);
+    border-radius: 999px; padding: 12px 25px; min-width: 160px;
+    background: rgba(10, 5, 16, .72); color: #f3e5ff;
+    font: 500 17px/1.1 Georgia, 'Times New Roman', serif; letter-spacing: .055em;
+    -webkit-tap-highlight-color: transparent; cursor: pointer;
+    box-shadow: 0 4px 18px rgba(126,45,180,.16), inset 0 0 12px rgba(212,164,255,.035); backdrop-filter: blur(8px);
+  }
+  .signature:active { transform: translateX(-50%) scale(.97); }
+  .hint {
+    position: fixed; z-index: 2; left: 0; right: 0;
+    bottom: calc(max(22px, env(safe-area-inset-bottom)) + 58px);
+    text-align: center; color: rgba(235,215,255,.46);
+    font: 10px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
+    letter-spacing: .16em; text-transform: uppercase; pointer-events: none;
+  }
+  @media (max-width: 600px) {
+    .signature { padding: 13px 28px; min-width: 170px; font-size: 18px; bottom: max(18px, env(safe-area-inset-bottom)); }
+    .hint { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 62px); font-size: 9px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .signature { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A detailed animated bouquet of vivid pink orchids in a glass vase"></canvas>
+<div class="hint">Espero te guste &lt;3</div>
+<button class="signature" id="signature" type="button">Kim &lt;3</button>
+<script>
+'use strict';
+
+const TAU = Math.PI * 2;
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: false });
+if (!gl) {
+  document.body.innerHTML = '<p style="color:#ffe5ec;padding:2rem;font:16px system-ui">This animation needs a browser with WebGL support enabled.</p>';
+  throw new Error('WebGL is not supported in this browser.');
+}
+
+let seedState = 20261225;
+function rand() { seedState = (seedState * 1664525 + 1013904223) >>> 0; return seedState / 4294967296; }
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const LIGHT = norm([-0.38, 0.52, 0.76]);
+
+// Every vertex stores position, color, animation vector, random seed and tip flag.
+const POINTS = [], HAIRS = [];
+function put(arr, p, c, v = [0, 0, 0], s = rand(), tip = 0) {
+  arr.push(p[0], p[1], p[2], c[0], c[1], c[2], v[0], v[1], v[2], s, tip);
+}
+function addHair(a, b, color) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], s = rand();
+  put(HAIRS, a, color, d, s, 0);
+  put(HAIRS, a, color, d, s, 1);
+}
+
+function frame(center, axis) {
+  const Z = norm(axis);
+  let X = cross([0, 1, 0], Z);
+  if (Math.hypot(...X) < 1e-3) X = [1, 0, 0];
+  X = norm(X);
+  const Y = cross(Z, X);
+  return {
+    pt: p => [
+      center[0] + X[0] * p[0] + Y[0] * p[1] + Z[0] * p[2],
+      center[1] + X[1] * p[0] + Y[1] * p[1] + Z[1] * p[2],
+      center[2] + X[2] * p[0] + Y[2] * p[1] + Z[2] * p[2]
+    ],
+    dir: p => [
+      X[0] * p[0] + Y[0] * p[1] + Z[0] * p[2],
+      X[1] * p[0] + Y[1] * p[1] + Z[1] * p[2],
+      X[2] * p[0] + Y[2] * p[1] + Z[2] * p[2]
+    ]
+  };
+}
+
+const COLORS = {
+  orchidDeep: [0.20, 0.015, 0.17],
+  orchidWine: [0.43, 0.018, 0.27],
+  orchidMagenta: [0.82, 0.035, 0.38],
+  orchidPink: [1.00, 0.12, 0.52],
+  orchidLight: [1.00, 0.40, 0.70],
+  orchidEdge: [1.00, 0.78, 0.91],
+  throat: [0.72, 0.88, 0.27],
+  throatLight: [1.00, 0.78, 0.24],
+  greenDark: [0.055, 0.19, 0.075],
+  green: [0.14, 0.36, 0.12],
+  greenLight: [0.34, 0.53, 0.19],
+  vein: [0.48, 0.62, 0.28]
+};
+
+// Orchid tepals are broad, softly cupped and slightly ruffled, with a distinct lower lip.
+function orchidPetalSurface(o) {
+  const widthAt = u => {
+    const t = clamp(u, 0, 1);
+    return o.W * Math.pow(Math.sin(Math.PI * t), 0.70) * (0.94 + 0.06 * Math.cos(t * Math.PI * 2));
+  };
+  function pos(u, v) {
+    const t = clamp(u, 0, 1);
+    const w = widthAt(t);
+    const theta = o.az + o.twist * t + o.wave * Math.sin(t * 8.2 + o.phase) * t;
+    const radial = o.base + o.len * t + o.camber * Math.sin(Math.PI * t);
+    const side = v * w;
+    const x = Math.cos(theta) * radial - Math.sin(theta) * side;
+    const y = Math.sin(theta) * radial + Math.cos(theta) * side;
+    const cup = o.cup * v * v * Math.sin(Math.PI * t);
+    const ridge = o.ridge * Math.cos(v * Math.PI * 2) * Math.sin(Math.PI * t);
+    const ripple = o.ripple * Math.sin(t * 17 + o.phase + v * 2.1) * Math.pow(Math.abs(v), 1.55) * t;
+    const z = o.z + o.rise * t + cup + ridge + ripple;
+    return [x, y, z];
+  }
+  return { pos, widthAt };
+}
+
+function orchidPetalColor(kind, u, v, variation) {
+  const edge = smooth(0.58, 1, Math.abs(v));
+  const inner = 1 - smooth(0.04, 0.72, u);
+  let color;
+  if (kind === 'lip') {
+    color = mix3(COLORS.orchidWine, COLORS.orchidPink, 0.40 + 0.44 * u);
+    color = mix3(color, COLORS.orchidLight, edge * 0.28);
+    color = mix3(color, COLORS.throat, smooth(0.02, 0.38, u) * (1 - edge) * 0.82);
+    color = mix3(color, COLORS.throatLight, smooth(0.06, 0.23, u) * (1 - edge) * 0.28);
+  } else {
+    color = mix3(COLORS.orchidDeep, COLORS.orchidMagenta, 0.35 + 0.32 * u);
+    color = mix3(color, COLORS.orchidPink, smooth(0.20, 0.88, u) * 0.55);
+    color = mix3(color, COLORS.orchidLight, edge * 0.50);
+    color = mix3(color, COLORS.orchidEdge, edge * 0.34 + smooth(0.82, 1, u) * 0.14);
+    color = mix3(color, COLORS.orchidDeep, inner * 0.24);
+  }
+  return color.map(x => clamp(x * variation));
+}
+
+function addOrchidPetal(fr, o, kind, density, veinCount, fuzzCount) {
+  const surface = orchidPetalSurface(o);
+  const epsilon = 0.003;
+  for (let i = 0; i < density; i++) {
+    const u = 0.018 + 0.964 * Math.pow(rand(), 0.82);
+    const v = rnd(-0.99, 0.99);
+    const p = surface.pos(u, v);
+    const pu = surface.pos(u + epsilon, v);
+    const pv = surface.pos(u, clamp(v + epsilon, -1, 1));
+    let normal = norm(cross(
+      [pu[0] - p[0], pu[1] - p[1], pu[2] - p[2]],
+      [pv[0] - p[0], pv[1] - p[1], pv[2] - p[2]]
+    ));
+    if (normal[2] < 0) normal = normal.map(x => -x);
+    const worldNormal = fr.dir(normal);
+    const world = fr.pt(p);
+    const diffuse = Math.max(0, worldNormal[0] * LIGHT[0] + worldNormal[1] * LIGHT[1] + worldNormal[2] * LIGHT[2]);
+    const variation = (0.84 + 0.22 * rand()) * (0.65 + 0.50 * diffuse);
+    let color = orchidPetalColor(kind, u, v, variation);
+
+    // Fine dark freckles and short streaks cluster around the orchid's throat.
+    const freckleZone = (u < 0.58 && Math.abs(v) < 0.88);
+    if (kind !== 'lip' && freckleZone && rand() < 0.13) {
+      color = mix3(color, COLORS.orchidDeep, rnd(0.34, 0.76));
+    }
+    if (kind === 'lip' && u > 0.20 && u < 0.78 && rand() < 0.15) {
+      color = mix3(color, COLORS.orchidWine, 0.34);
+    }
+    // A faint lime-gold wash radiates from the flower center.
+    if (u < 0.24 && Math.abs(v) < 0.34) {
+      color = mix3(color, COLORS.throat, (1 - u / 0.24) * 0.46);
+    }
+    put(POINTS, world, color, [0, 0, 0], rand(), 0);
+  }
+
+  // Raised veins run from the throat toward the petal edge.
+  for (let i = 0; i < veinCount; i++) {
+    const v = rnd(-0.60, 0.60);
+    const u = rnd(0.08, 0.40);
+    const p = fr.pt(surface.pos(u, v * 0.30));
+    const q = fr.pt(surface.pos(Math.min(0.96, u + rnd(0.22, 0.42)), v));
+    const color = kind === 'lip' ? [0.94, 0.62, 0.52] : [0.95, 0.58, 0.78];
+    addHair(p, q, color);
+  }
+
+  // A restrained fringe of fine edge fibres adds a soft, natural texture.
+  for (let i = 0; i < fuzzCount; i++) {
+    const atTip = rand() < 0.54;
+    const u = atTip ? rnd(0.76, 0.995) : rnd(0.12, 0.94);
+    const side = rand() < 0.5 ? -1 : 1;
+    const v = atTip ? rnd(-0.96, 0.96) : side * rnd(0.91, 1.0);
+    const p = surface.pos(u, v);
+    const outward = fr.dir([
+      Math.cos(o.az) * rnd(-0.06, 0.06) - Math.sin(o.az) * side * 0.08,
+      Math.sin(o.az) * rnd(-0.06, 0.06) + Math.cos(o.az) * side * 0.08,
+      rnd(0.10, 0.48)
+    ]);
+    const length = rnd(0.018, 0.060) * (kind === 'lip' ? 0.9 : 1.0);
+    const a = fr.pt(p);
+    const b = [a[0] + outward[0] * length, a[1] + outward[1] * length, a[2] + outward[2] * length];
+    const fiber = rand() < 0.5 ? [1.00, 0.72, 0.88] : [0.94, 0.83, 1.00];
+    addHair(a, b, fiber);
+  }
+}
+
+function addOrchidColumn(fr, scale) {
+  // The orchid's column, yellow-green throat and tiny golden pollinia.
+  for (let i = 0; i < 520; i++) {
+    const t = rand();
+    const a = rnd(0, TAU);
+    const r = scale * (0.018 + 0.073 * Math.sqrt(rand()));
+    const z = scale * (0.055 + 0.14 * t);
+    const p = [r * Math.cos(a), r * Math.sin(a), z];
+    const col = mix3(COLORS.throat, COLORS.throatLight, 0.25 + 0.65 * t);
+    put(POINTS, fr.pt(p), col.map(x => x * rnd(0.78, 1.12)), [0, 0, 0], rand(), 0);
+  }
+  for (let i = 0; i < 170; i++) {
+    const a = rnd(0, TAU), r = scale * rnd(0.035, 0.115);
+    const p = [r * Math.cos(a), r * Math.sin(a), scale * rnd(0.10, 0.19)];
+    put(POINTS, fr.pt(p), [0.96, 0.36, 0.56], [0, 0, 0], rand(), 0);
+  }
+}
+
+function addOrchid(center, axis, scale, variant = 0) {
+  const fr = frame(center, axis);
+  const twist = rnd(-0.11, 0.11) + variant * 0.025;
+  // Three sepals, two lateral petals and the distinctive ruffled labellum form each bloom.
+  const tepals = [
+    { angle: Math.PI / 2,       len: 0.62, width: 0.205, kind: 'sepal', z: -0.020, rise: 0.045 },
+    { angle: Math.PI * 1.17,   len: 0.57, width: 0.220, kind: 'sepal', z: -0.012, rise: 0.005 },
+    { angle: Math.PI * 1.83,   len: 0.57, width: 0.220, kind: 'sepal', z: -0.012, rise: 0.005 },
+    { angle: Math.PI * 0.20,   len: 0.53, width: 0.300, kind: 'petal', z: 0.025, rise: 0.055 },
+    { angle: Math.PI * 0.80,   len: 0.53, width: 0.300, kind: 'petal', z: 0.025, rise: 0.055 },
+    { angle: -Math.PI / 2,     len: 0.47, width: 0.335, kind: 'lip',   z: 0.085, rise: -0.035 }
+  ];
+  tepals.forEach((part, index) => {
+    const f = scale;
+    const petal = {
+      az: part.angle + twist + rnd(-0.035, 0.035),
+      base: 0.018 * f,
+      len: part.len * f * rnd(0.94, 1.07),
+      W: part.width * f * rnd(0.92, 1.08),
+      z: part.z * f,
+      rise: part.rise * f * rnd(0.80, 1.20),
+      cup: (part.kind === 'lip' ? 0.105 : 0.075) * f,
+      twist: rnd(-0.13, 0.13),
+      camber: 0.040 * f,
+      wave: rnd(0.014, 0.032),
+      ridge: (part.kind === 'lip' ? 0.028 : 0.012) * f,
+      ripple: rnd(0.002, 0.006) * f,
+      phase: rnd(0, TAU)
+    };
+    const density = part.kind === 'lip' ? 820 : 700;
+    addOrchidPetal(fr, petal, part.kind, density, part.kind === 'lip' ? 22 : 18, part.kind === 'lip' ? 42 : 34);
+  });
+  addOrchidColumn(fr, scale);
+}
+
+function addLeaf(origin, axis, az, length, width) {
+  const fr = frame(origin, axis);
+  function pos(u, v) {
+    const t = clamp(u, 0, 1);
+    const w = width * Math.pow(Math.sin(Math.PI * t), 0.82);
+    const theta = az + 0.18 * t;
+    const r = length * t;
+    const side = v * w;
+    return [Math.cos(theta) * r - Math.sin(theta) * side,
+            Math.sin(theta) * r + Math.cos(theta) * side,
+            0.08 * length * Math.sin(Math.PI * t) + 0.025 * length * v * v];
+  }
+  for (let i = 0; i < 1750; i++) {
+    const u = rnd(0.02, 0.99), v = rnd(-0.98, 0.98), p = pos(u, v);
+    const color = mix3(COLORS.greenDark, COLORS.greenLight, 0.25 + 0.55 * u + 0.12 * rand());
+    put(POINTS, fr.pt(p), color, [0, 0, 0], rand(), 0);
+  }
+  // Leaf midrib.
+  for (let i = 0; i < 48; i++) {
+    const u = i / 48, p = fr.pt(pos(u, 0)), q = fr.pt(pos(Math.min(1, u + 0.022), 0));
+    addHair(p, q, COLORS.vein);
+  }
+  // Fine lateral veins, kept subtle.
+  for (let i = 0; i < 24; i++) {
+    const u = rnd(0.18, 0.85), side = rand() < 0.5 ? -1 : 1;
+    addHair(fr.pt(pos(u, 0)), fr.pt(pos(u + 0.07, side * 0.68)), [0.30, 0.47, 0.20]);
+  }
+}
+
+function addStem(start, control, end, radius = 0.025, withThorns = true) {
+  const samples = 1700;
+  for (let i = 0; i < samples; i++) {
+    const t = rand(), m = 1 - t, angle = rnd(0, TAU);
+    const center = [0, 1, 2].map(k => m * m * start[k] + 2 * m * t * control[k] + t * t * end[k]);
+    const tangent = norm([2 * m * (control[0] - start[0]) + 2 * t * (end[0] - control[0]), 2 * m * (control[1] - start[1]) + 2 * t * (end[1] - control[1]), 2 * m * (control[2] - start[2]) + 2 * t * (end[2] - control[2])]);
+    let side = norm(cross(tangent, [0, 0, 1]));
+    if (Math.hypot(...side) < 0.01) side = [1, 0, 0];
+    const up = norm(cross(tangent, side));
+    const rr = radius * rnd(0.72, 1.18);
+    const p = center.map((x, k) => x + rr * (side[k] * Math.cos(angle) + up[k] * Math.sin(angle)));
+    const light = 0.68 + 0.28 * Math.max(0, Math.cos(angle));
+    put(POINTS, p, [0.13 * light, 0.31 * light, 0.095 * light], [0, 0, 0], rand(), 0);
+  }
+  // A few small thorns along the exposed stems.
+  if (withThorns) for (let i = 0; i < 3; i++) {
+    const t = 0.18 + i * 0.14, m = 1 - t;
+    const c = [0, 1, 2].map(k => m * m * start[k] + 2 * m * t * control[k] + t * t * end[k]);
+    const tip = [c[0] + 0.085, c[1] + 0.10, c[2] + 0.025];
+    addHair(c, tip, [0.25, 0.39, 0.14]);
+  }
+}
+
+function addBud(center, axis, scale) {
+  const fr = frame(center, axis);
+  // Closed orchid buds fade from fresh green sepals into deep magenta petals.
+  for (let i = 0; i < 3600; i++) {
+    const u = rnd(0.02, 0.99), a = rnd(0, TAU);
+    const radius = scale * 0.205 * Math.pow(Math.sin(Math.PI * u), 0.72) * (0.92 + 0.08 * Math.cos(4 * a));
+    const p = [radius * Math.cos(a), radius * Math.sin(a), scale * (u * 0.92 - 0.12)];
+    let color = mix3(COLORS.green, COLORS.orchidMagenta, smooth(0.22, 0.72, u));
+    color = mix3(color, COLORS.orchidDeep, smooth(0.82, 1.0, u) * 0.28);
+    put(POINTS, fr.pt(p), color.map(x => x * rnd(0.82, 1.12)), [0, 0, 0], rand(), 0);
+    if (i % 42 === 0) {
+      const tip = fr.pt([radius * 1.04 * Math.cos(a), radius * 1.04 * Math.sin(a), scale * (u * 0.92 - 0.12)]);
+      const end = [tip[0] + rnd(-0.018, 0.018), tip[1] + rnd(-0.018, 0.018), tip[2] + rnd(0.025, 0.065)];
+      addHair(tip, end, [0.92, 0.66, 0.88]);
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = i * TAU / 4;
+    const from = fr.pt([0.035 * scale * Math.cos(a), 0.035 * scale * Math.sin(a), -0.09 * scale]);
+    const to = fr.pt([0.24 * scale * Math.cos(a), 0.24 * scale * Math.sin(a), -0.32 * scale]);
+    addHair(from, to, [0.31, 0.48, 0.16]);
+  }
+}
+
+function addVase() {
+  // A clear, slightly flared glass vase. The geometry is drawn with fine points and lines,
+  // keeping the original repository's point-line aesthetic instead of using a photograph.
+  const profile = [
+    { y: -1.38, r: 0.39 }, { y: -1.53, r: 0.34 },
+    { y: -1.76, r: 0.48 }, { y: -2.48, r: 0.53 },
+    { y: -2.93, r: 0.48 }, { y: -3.08, r: 0.41 }
+  ];
+  const ring = (y, radius, a) => [radius * Math.cos(a), y, radius * Math.sin(a) * 0.70];
+  // Horizontal glass contours and the oval mouth/base.
+  for (let j = 0; j < profile.length; j++) {
+    const {y, r} = profile[j];
+    for (let i = 0; i < 92; i++) {
+      const a0 = i / 92 * TAU, a1 = (i + 1) / 92 * TAU;
+      const p0 = ring(y, r, a0), p1 = ring(y, r, a1);
+      addHair(p0, p1, j === 0 ? [0.70, 0.77, 0.79] : [0.37, 0.49, 0.51]);
+      if (i % 3 === 0) put(POINTS, p0, [0.40, 0.52, 0.53], [0,0,0], rand(), 0);
+    }
+  }
+  // Curved vertical reflections on the glass wall.
+  for (let i = 0; i < 18; i++) {
+    const a = i / 18 * TAU;
+    for (let j = 0; j < profile.length - 1; j++) {
+      const p0 = ring(profile[j].y, profile[j].r, a);
+      const p1 = ring(profile[j+1].y, profile[j+1].r, a + 0.018);
+      addHair(p0, p1, [0.31, 0.42, 0.44]);
+    }
+  }
+  // A soft waterline and heavier highlights around the rim and foot.
+  for (let i = 0; i < 92; i++) {
+    const a0 = i / 92 * TAU, a1 = (i + 1) / 92 * TAU;
+    addHair(ring(-2.48, 0.525, a0), ring(-2.48, 0.525, a1), [0.30, 0.43, 0.46]);
+    addHair(ring(-1.385, 0.405, a0), ring(-1.385, 0.405, a1), [0.76, 0.82, 0.82]);
+  }
+  // Gentle highlights along two sides make the transparent silhouette readable on black.
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < profile.length - 1; j++) {
+      const a = side < 0 ? Math.PI * 0.78 : Math.PI * 0.22;
+      addHair(ring(profile[j].y, profile[j].r * 1.015, a), ring(profile[j+1].y, profile[j+1].r * 1.015, a), [0.48, 0.58, 0.59]);
+    }
+  }
+}
+
+function addAmbientEffects() {
+  // A few subtle horizontal streaks sit well behind the flower heads.
+  for (let i = 0; i < 105; i++) {
+    const x = rnd(-3.5, 3.5), y = rnd(-2.1, 2.25), z = rnd(-3.9, -3.2);
+    const length = rnd(0.10, 0.42);
+    const a = [x, y, z];
+    const b = [x + length, y + rnd(-0.012, 0.012), z];
+    const color = rand() < 0.62 ? [0.22, 0.10, 0.27] : [0.30, 0.08, 0.19];
+    addHair(a, b, color);
+  }
+  // A small amount of floating pollen adds depth around the blooms.
+  for (let i = 0; i < 145; i++) {
+    const a = rnd(0, TAU), r = rnd(1.15, 2.4);
+    const p = [Math.cos(a) * r, rnd(-1.8, 2.3), rnd(-2.8, -1.7)];
+    const c = rand() < 0.5 ? [0.62, 0.24, 0.56] : [0.73, 0.55, 0.26];
+    put(POINTS, p, c.map(x => x * rnd(0.14, 0.30)), [0, 0, 0], rand(), 0);
+  }
+}
+
+function buildScene() {
+  // A lush, rounded orchid bouquet: wide blossoms above a fan of leaves and crossed stems.
+  const flowers = [
+    { c: [-1.20, 1.22, -0.52], a: [-0.38, 0.12, 0.92], s: 0.78 },
+    { c: [-0.45, 1.62, -0.62], a: [-0.16, 0.08, 0.98], s: 0.82 },
+    { c: [ 0.38, 1.63, -0.61], a: [ 0.14, 0.08, 0.98], s: 0.82 },
+    { c: [ 1.18, 1.20, -0.50], a: [ 0.40, 0.12, 0.91], s: 0.78 },
+    { c: [-1.52, 0.52, -0.08], a: [-0.42, 0.00, 0.91], s: 0.78 },
+    { c: [-0.76, 0.78,  0.16], a: [-0.20, 0.02, 0.98], s: 0.82 },
+    { c: [ 0.05, 0.83,  0.22], a: [ 0.02, 0.00, 1.00], s: 0.84 },
+    { c: [ 0.86, 0.76,  0.14], a: [ 0.22, 0.02, 0.98], s: 0.82 },
+    { c: [ 1.55, 0.50, -0.08], a: [ 0.42, 0.00, 0.91], s: 0.78 }
+  ];
+
+  // Broad, glossy leaves frame the flowers while leaving their faces visible.
+  const leaves = [
+    {o:[-1.42,0.03,-0.12], a:[-0.18,0.18,0.97], az:2.95, l:0.92, w:0.17},
+    {o:[-1.12,-0.22, 0.20], a:[-0.22,0.12,0.97], az:2.35, l:0.90, w:0.16},
+    {o:[-0.76,-0.34, 0.34], a:[-0.10,0.08,0.99], az:3.30, l:0.78, w:0.15},
+    {o:[-0.25,-0.43, 0.42], a:[ 0.00,0.08,1.00], az:2.60, l:0.78, w:0.16},
+    {o:[ 0.36,-0.40, 0.42], a:[ 0.12,0.08,0.99], az:0.45, l:0.82, w:0.16},
+    {o:[ 0.83,-0.30, 0.28], a:[ 0.20,0.10,0.97], az:0.65, l:0.90, w:0.17},
+    {o:[ 1.28,-0.04, 0.05], a:[ 0.22,0.12,0.97], az:0.15, l:0.92, w:0.16},
+    {o:[-1.55,0.42,-0.28], a:[-0.22,0.10,0.97], az:2.75, l:0.72, w:0.14},
+    {o:[ 1.48,0.40,-0.28], a:[ 0.22,0.10,0.97], az:0.40, l:0.74, w:0.14},
+    {o:[-0.88,-0.62,-0.06], a:[-0.20,0.10,0.97], az:3.60, l:0.70, w:0.14},
+    {o:[ 0.78,-0.60,-0.08], a:[ 0.18,0.10,0.98], az:0.10, l:0.70, w:0.14},
+    {o:[-0.18,-0.65,-0.10], a:[-0.08,0.12,0.99], az:2.80, l:0.64, w:0.13},
+    {o:[ 0.28,-0.66,-0.10], a:[ 0.10,0.12,0.99], az:0.30, l:0.66, w:0.13}
+  ];
+  addAmbientEffects();
+  leaves.forEach(l => addLeaf(l.o, l.a, l.az, l.l, l.w));
+
+  // Long stems cross inside the clear vase, as in the earlier bouquet version.
+  const landing = [0.23,-0.22,0.18,-0.16,0.28,-0.30,0.08,-0.06,0.31];
+  flowers.forEach((f, i) => {
+    const start = [f.c[0] - f.a[0] * 0.43, f.c[1] - 0.58, f.c[2] - f.a[2] * 0.30];
+    const end = [landing[i], -3.00 + (i % 3) * 0.035, (i % 2 ? 0.11 : -0.08)];
+    const control = [start[0] * 0.25 + end[0] * 0.75 + (i % 2 ? 0.10 : -0.10), -1.78, (start[2] + end[2]) * 0.48 + 0.08];
+    addStem(start, control, end, 0.017 + (i % 3) * 0.002, false);
+  });
+
+  // Small unopened orchid buds at the ends of two arching stems.
+  addBud([-1.42, 1.42, -0.64], [-0.40, 0.58, 0.22], 0.42);
+  addBud([ 1.40, 1.60, -0.66], [ 0.38, 0.62, 0.18], 0.42);
+  flowers.forEach((f, i) => addOrchid(f.c, f.a, f.s, i));
+  addVase();
+}
+buildScene();
+
+const vertexShader = `
+attribute vec3 aPos, aCol, aVec;
+attribute vec2 aSF;
+uniform mat3 uR;
+uniform float uT, uF, uAsp, uPs, uAlpha, uBias, uHair, uXScale;
+varying vec4 vColor;
+vec3 flow(vec3 p, float t) {
+  return vec3(
+    sin(p.y * 1.8 + t * 0.48) + 0.55 * sin(p.z * 2.8 + p.x * 1.2 + t * 0.31),
+    sin(p.x * 2.0 + t * 0.42 + 1.4) + 0.55 * sin(p.z * 2.5 - t * 0.36 + p.y),
+    sin(p.x * 2.6 + p.y + t * 0.38) + 0.55 * sin(p.y * 2.3 - t * 0.43)
+  );
+}
+void main() {
+  float seed = aSF.x;
+  float tip = aSF.y;
+  vec3 p = aPos;
+  p += 0.014 * flow(p, uT);
+  p += 0.0035 * flow(p * 3.2 + 2.0, uT * 1.6);
+  p += 0.0015 * vec3(sin(uT * 2.1 + seed * 83.0), cos(uT * 2.6 + seed * 67.0), sin(uT * 1.8 + seed * 49.0));
+  vec3 hv = aVec * uHair * (0.84 + 0.12 * sin(uT * 1.2 + seed * 38.0));
+  hv += length(aVec) * 0.12 * vec3(sin(uT * 1.9 + seed * 53.0), cos(uT * 1.6 + seed * 41.0), sin(uT * 1.4 + seed * 31.0));
+  p += tip * hv;
+  vec3 q = uR * p;
+  float w = 6.0 - q.z;
+  gl_Position = vec4(q.x * uXScale * uF / uAsp, (q.y + 0.48) * uF, (-q.z * 0.14 - uBias) * w, w);
+  gl_PointSize = uPs * 6.0 / w;
+  vColor = vec4(aCol, uAlpha * (1.0 - 0.35 * tip));
+}`;
+const fragmentShader = `
+precision mediump float;
+varying vec4 vColor;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r = length(d);
+  if (r > 0.5) discard;
+  float core = 1.0 - smoothstep(0.12, 0.50, r);
+  gl_FragColor = vec4(vColor.rgb * (0.88 + 0.16 * core), vColor.a);
+}
+`;
+function compileShader(type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const message = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw new Error(message || 'Shader compilation failed');
+  }
+  return shader;
+}
+const program = gl.createProgram();
+gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vertexShader));
+gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentShader));
+gl.linkProgram(program);
+if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+
+const ATTR = {};
+['aPos', 'aCol', 'aVec', 'aSF'].forEach(name => ATTR[name] = gl.getAttribLocation(program, name));
+const UNI = {};
+['uR', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uBias', 'uHair', 'uXScale'].forEach(name => UNI[name] = gl.getUniformLocation(program, name));
+function makeBuffer(data) {
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  return { buffer, count: data.length / 11 };
+}
+const buffers = { points: makeBuffer(POINTS), hairs: makeBuffer(HAIRS) };
+function bindBuffer(item) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, item.buffer);
+  const stride = 44;
+  gl.enableVertexAttribArray(ATTR.aPos); gl.vertexAttribPointer(ATTR.aPos, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(ATTR.aCol); gl.vertexAttribPointer(ATTR.aCol, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(ATTR.aVec); gl.vertexAttribPointer(ATTR.aVec, 3, gl.FLOAT, false, stride, 24);
+  gl.enableVertexAttribArray(ATTR.aSF); gl.vertexAttribPointer(ATTR.aSF, 2, gl.FLOAT, false, stride, 36);
+}
+
+let width = 0, height = 0;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  width = window.innerWidth; height = window.innerHeight;
+  cv.width = Math.max(1, Math.floor(width * dpr));
+  cv.height = Math.max(1, Math.floor(height * dpr));
+  gl.viewport(0, 0, cv.width, cv.height);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+resize();
+
+const pointer = { x: 0, y: 0, targetX: 0, targetY: 0 };
+const signature = document.getElementById('signature');
+let bloomPulse = 0;
+signature.addEventListener('click', () => { bloomPulse = 1; });
+window.addEventListener('pointermove', event => {
+  pointer.targetX = event.clientX / Math.max(1, width) * 2 - 1;
+  pointer.targetY = event.clientY / Math.max(1, height) * 2 - 1;
+});
+// Camera scale: 1.0 is the original size; smaller values move the bouquet farther away.
+// 0.90 makes the bouquet about 10% smaller without changing its geometry.
+const CAMERA_ZOOM = 4.0;
+
+let paused = false, time = 0, last = performance.now();
+window.addEventListener('keydown', event => {
+  if (event.code === 'Space') { paused = !paused; event.preventDefault(); }
+});
+
+function render(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!paused) time += dt;
+  bloomPulse *= Math.pow(0.12, dt);
+  pointer.x += (pointer.targetX - pointer.x) * 0.045;
+  pointer.y += (pointer.targetY - pointer.y) * 0.045;
+
+  const angleY = Math.sin(time * 0.19) * 0.075 + pointer.x * 0.24;
+  const angleX = Math.sin(time * 0.15 + 1.1) * 0.035 + pointer.y * 0.13;
+  const cy = Math.cos(angleY), sy = Math.sin(angleY);
+  const cx = Math.cos(angleX), sx = Math.sin(angleX);
+  const rotation = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
+  const aspect = cv.width / cv.height;
+
+  gl.depthMask(true);
+  gl.clearColor(0.0, 0.0, 0.0, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.uniformMatrix3fv(UNI.uR, false, rotation);
+  gl.uniform1f(UNI.uT, time);
+  gl.uniform1f(UNI.uAsp, aspect);
+  const baseZoom = Math.min(0.35, 0.90 * aspect / 2.25);
+  gl.uniform1f(UNI.uF, baseZoom * CAMERA_ZOOM);
+  gl.uniform1f(UNI.uXScale, 1.0);
+  gl.uniform1f(UNI.uPs, Math.max(1.45, Math.min(cv.height, cv.width * 1.15) / 960 * 2.4));
+  gl.uniform1f(UNI.uHair, 0.82 + 0.08 * Math.sin(time * 0.32) + bloomPulse * 0.18);
+
+  gl.disable(gl.BLEND);
+  gl.depthMask(true);
+  gl.uniform1f(UNI.uAlpha, 1.0);
+  gl.uniform1f(UNI.uBias, 0.0);
+  bindBuffer(buffers.points);
+  gl.drawArrays(gl.POINTS, 0, buffers.points.count);
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+  gl.uniform1f(UNI.uAlpha, 0.42);
+  gl.uniform1f(UNI.uBias, 0.003);
+  bindBuffer(buffers.hairs);
+  gl.drawArrays(gl.LINES, 0, buffers.hairs.count);
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
